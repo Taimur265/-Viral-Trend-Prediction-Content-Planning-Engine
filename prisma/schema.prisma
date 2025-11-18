@@ -1,0 +1,589 @@
+// Viral Trend Prediction Engine Database Schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================
+// User & Authentication
+// ============================================
+
+model User {
+  id                String   @id @default(uuid())
+  email             String   @unique
+  passwordHash      String
+  name              String
+  subscriptionTier  SubscriptionTier @default(FREE)
+  alertsUsedThisMonth Int    @default(0)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  profile           CreatorProfile?
+  alertRules        AlertRule[]
+  notifications     Notification[]
+  contentPlans      ContentPlan[]
+  savedIdeas        SavedIdea[]
+  trendDismissals   TrendDismissal[]
+}
+
+enum SubscriptionTier {
+  FREE
+  STARTER
+  PROFESSIONAL
+  ENTERPRISE
+}
+
+// ============================================
+// Creator Profiles
+// ============================================
+
+model CreatorProfile {
+  id                    String   @id @default(uuid())
+  userId                String   @unique
+  user                  User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Channel Information
+  primaryPlatform       Platform
+  channelUrl            String?
+  channelName           String?
+  subscriberCount       Int?
+
+  // Content Preferences
+  primaryNiches         String[]   // Array of niche tags
+  secondaryNiches       String[]
+  contentFormats        ContentFormat[]
+
+  // Audience Demographics
+  audienceAgeRange      String?    // e.g., "18-34"
+  audienceGender        String?    // e.g., "60% male"
+  audienceRegions       String[]   // Primary geographic regions
+
+  // Production Capabilities
+  productionLevel       ProductionLevel @default(MEDIUM)
+  hasVideoEditor        Boolean @default(false)
+  hasThumbnailDesigner  Boolean @default(false)
+  averageProductionDays Int     @default(3)
+
+  // Preferences
+  blacklistedTopics     String[]
+  preferredTrendAge     Int     @default(24) // Hours - how early they want trends
+  minimumViralityScore  Float   @default(50)
+
+  // Historical Performance
+  trendSuccessRate      Float   @default(0)
+  averageTrendTiming    Float   @default(0) // Hours relative to peak
+  totalTrendsAttempted  Int     @default(0)
+
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  trendMatches          TrendMatch[]
+}
+
+enum Platform {
+  YOUTUBE
+  TIKTOK
+  INSTAGRAM
+  TWITTER
+  TWITCH
+  FACEBOOK
+  LINKEDIN
+  MULTI_PLATFORM
+}
+
+enum ContentFormat {
+  LONG_FORM_VIDEO
+  SHORT_FORM_VIDEO
+  LIVESTREAM
+  PODCAST
+  BLOG_POST
+  SOCIAL_POST
+  STORY
+  REEL
+}
+
+enum ProductionLevel {
+  LOW        // Quick, minimal editing
+  MEDIUM     // Standard editing, basic graphics
+  HIGH       // Professional editing, custom graphics
+  PREMIUM    // Full production team
+}
+
+// ============================================
+// Raw Trend Data
+// ============================================
+
+model RawTrendData {
+  id              String   @id @default(uuid())
+  platform        Platform
+  trendIdentifier String   // Hashtag, sound ID, topic, etc.
+  trendType       TrendType
+
+  // Metrics
+  metricValue     Float    // Views, uses, mentions, etc.
+  metricType      String   // "views", "uses", "mentions"
+  previousValue   Float?   // For calculating velocity
+
+  // Context
+  region          String   @default("global")
+  category        String?
+  nicheTags       String[]
+
+  // Metadata
+  sourceUrl       String?
+  thumbnailUrl    String?
+  exampleContent  Json?    // Sample trending content
+
+  collectedAt     DateTime @default(now())
+
+  processedTrend  ProcessedTrend? @relation(fields: [processedTrendId], references: [id])
+  processedTrendId String?
+
+  @@index([platform, collectedAt])
+  @@index([trendIdentifier])
+}
+
+enum TrendType {
+  HASHTAG
+  SOUND
+  EFFECT
+  TOPIC
+  VIDEO
+  CHALLENGE
+  NEWS
+  KEYWORD
+}
+
+// ============================================
+// Processed Trends
+// ============================================
+
+model ProcessedTrend {
+  id                    String   @id @default(uuid())
+
+  // Identification
+  normalizedName        String
+  displayName           String
+  description           String?
+
+  // Cross-platform tracking
+  platforms             Platform[]
+  primaryPlatform       Platform
+
+  // Timing
+  firstDetectedAt       DateTime
+  lastUpdatedAt         DateTime @default(now())
+  predictedPeakDate     DateTime?
+  predictedEndDate      DateTime?
+
+  // Scores (0-100)
+  velocityScore         Float    @default(0)
+  saturationLevel       Float    @default(0)
+  longevityScore        Float    @default(0)
+  viralityScore         Float    @default(0)
+
+  // Status
+  status                TrendStatus @default(EMERGING)
+  lifecycle             TrendLifecycle @default(EARLY)
+
+  // Categorization
+  category              String?
+  nicheTags             String[]
+  relatedTopics         String[]
+
+  // Metadata
+  thumbnailUrl          String?
+  exampleUrls           String[]
+
+  // Aggregated metrics
+  totalEngagement       Float    @default(0)
+  growthRate            Float    @default(0) // Percentage per hour
+  competitionLevel      Int      @default(0) // Number of creators
+
+  createdAt             DateTime @default(now())
+
+  rawData               RawTrendData[]
+  trendMatches          TrendMatch[]
+  generatedIdeas        GeneratedIdea[]
+  contentPlans          ContentPlan[]
+  velocityHistory       VelocityHistory[]
+
+  @@unique([normalizedName, primaryPlatform])
+  @@index([status, viralityScore])
+  @@index([nicheTags])
+}
+
+enum TrendStatus {
+  EMERGING
+  RISING
+  PEAKING
+  DECLINING
+  DEAD
+}
+
+enum TrendLifecycle {
+  EARLY       // Just detected
+  GROWING     // Gaining momentum
+  MAINSTREAM  // Widely known
+  SATURATED   // Too much competition
+  FADING      // Losing interest
+}
+
+model VelocityHistory {
+  id              String   @id @default(uuid())
+  trendId         String
+  trend           ProcessedTrend @relation(fields: [trendId], references: [id], onDelete: Cascade)
+
+  velocityScore   Float
+  saturationLevel Float
+  totalEngagement Float
+  recordedAt      DateTime @default(now())
+
+  @@index([trendId, recordedAt])
+}
+
+// ============================================
+// Trend Matching
+// ============================================
+
+model TrendMatch {
+  id                String   @id @default(uuid())
+
+  profileId         String
+  profile           CreatorProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  trendId           String
+  trend             ProcessedTrend @relation(fields: [trendId], references: [id], onDelete: Cascade)
+
+  // Scores
+  relevanceScore    Float    // How well it fits their niche
+  opportunityScore  Float    // Overall opportunity rating
+  timingScore       Float    // How good the timing is
+  competitionScore  Float    // Competition assessment (lower = better)
+
+  // Recommendations
+  recommendedAction RecommendedAction
+  optimalPublishDate DateTime?
+  urgencyLevel      UrgencyLevel @default(MEDIUM)
+
+  // Status
+  alertSentAt       DateTime?
+  userAction        UserTrendAction?
+  userActionAt      DateTime?
+
+  reasoning         String?  // AI explanation of why this matches
+
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@unique([profileId, trendId])
+  @@index([profileId, opportunityScore])
+}
+
+enum RecommendedAction {
+  CREATE_NOW
+  PLAN_CONTENT
+  MONITOR
+  SKIP
+}
+
+enum UrgencyLevel {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum UserTrendAction {
+  SAVED
+  DISMISSED
+  CREATED_CONTENT
+  IGNORED
+}
+
+model TrendDismissal {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  trendId   String
+  reason    String?
+  createdAt DateTime @default(now())
+
+  @@unique([userId, trendId])
+}
+
+// ============================================
+// Generated Ideas
+// ============================================
+
+model GeneratedIdea {
+  id                String   @id @default(uuid())
+
+  trendId           String
+  trend             ProcessedTrend @relation(fields: [trendId], references: [id], onDelete: Cascade)
+
+  // Content Details
+  title             String
+  format            ContentFormat
+  angle             String   // The unique approach/perspective
+  description       String
+
+  // Script & Planning
+  scriptOutline     Json?    // Structured outline
+  talkingPoints     String[]
+  hookIdeas         String[]
+
+  // Visual
+  thumbnailConcept  String?
+  thumbnailElements String[]
+
+  // Optimization
+  suggestedTitles   String[]
+  suggestedHashtags String[]
+  suggestedKeywords String[]
+
+  // Production
+  estimatedDuration Int?     // Minutes
+  productionEffort  ProductionLevel
+  estimatedHours    Float?
+  requiredResources String[]
+
+  // Metadata
+  targetAudience    String?
+  contentWarnings   String[]
+
+  createdAt         DateTime @default(now())
+
+  savedBy           SavedIdea[]
+  contentPlans      ContentPlan[]
+}
+
+model SavedIdea {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ideaId    String
+  idea      GeneratedIdea @relation(fields: [ideaId], references: [id], onDelete: Cascade)
+  notes     String?
+  savedAt   DateTime @default(now())
+
+  @@unique([userId, ideaId])
+}
+
+// ============================================
+// Content Planning
+// ============================================
+
+model ContentPlan {
+  id                  String   @id @default(uuid())
+
+  userId              String
+  user                User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  trendId             String?
+  trend               ProcessedTrend? @relation(fields: [trendId], references: [id])
+
+  ideaId              String?
+  idea                GeneratedIdea? @relation(fields: [ideaId], references: [id])
+
+  // Planning
+  title               String
+  description         String?
+  plannedPublishDate  DateTime?
+  deadline            DateTime?
+
+  // Status
+  status              PlanStatus @default(IDEA)
+  priority            Int       @default(0)
+
+  // Team
+  assignedMembers     String[]  // Team member names/IDs
+
+  // Production Tracking
+  scriptStatus        TaskStatus @default(NOT_STARTED)
+  filmingStatus       TaskStatus @default(NOT_STARTED)
+  editingStatus       TaskStatus @default(NOT_STARTED)
+  thumbnailStatus     TaskStatus @default(NOT_STARTED)
+
+  // Results
+  actualPublishDate   DateTime?
+  publishedUrl        String?
+
+  // Notes
+  notes               String?
+
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  performance         ContentPerformance?
+}
+
+enum PlanStatus {
+  IDEA
+  PLANNED
+  IN_PRODUCTION
+  READY_TO_PUBLISH
+  PUBLISHED
+  CANCELLED
+}
+
+enum TaskStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  IN_REVIEW
+  COMPLETED
+  SKIPPED
+}
+
+// ============================================
+// Performance Tracking
+// ============================================
+
+model ContentPerformance {
+  id                  String   @id @default(uuid())
+
+  contentPlanId       String   @unique
+  contentPlan         ContentPlan @relation(fields: [contentPlanId], references: [id], onDelete: Cascade)
+
+  // Predicted vs Actual
+  predictedViews      Int?
+  actualViews         Int?
+  predictedEngagement Float?
+  actualEngagement    Float?
+
+  // Timing Analysis
+  hoursFromTrendPeak  Float?   // Negative = before peak, positive = after
+  timingRating        TimingRating?
+
+  // Performance Metrics
+  viewsFirst24h       Int?
+  viewsFirst48h       Int?
+  viewsFirst7d        Int?
+  likesCount          Int?
+  commentsCount       Int?
+  sharesCount         Int?
+
+  // Analysis
+  performanceRating   PerformanceRating?
+  learnings           String?
+
+  recordedAt          DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+}
+
+enum TimingRating {
+  TOO_EARLY
+  EARLY
+  PERFECT
+  LATE
+  TOO_LATE
+}
+
+enum PerformanceRating {
+  EXCEEDED
+  MET
+  BELOW
+  MISSED
+}
+
+// ============================================
+// Alerts & Notifications
+// ============================================
+
+model AlertRule {
+  id                String   @id @default(uuid())
+  userId            String
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  name              String
+  isActive          Boolean  @default(true)
+
+  // Conditions
+  minViralityScore  Float    @default(70)
+  minRelevanceScore Float    @default(60)
+  nicheTags         String[] // Empty = all niches
+  platforms         Platform[]
+  trendStatuses     TrendStatus[]
+
+  // Delivery
+  deliveryChannels  DeliveryChannel[]
+
+  // Limits
+  maxAlertsPerDay   Int      @default(10)
+  alertsSentToday   Int      @default(0)
+  lastAlertSentAt   DateTime?
+
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+}
+
+enum DeliveryChannel {
+  EMAIL
+  PUSH
+  SMS
+  SLACK
+  DISCORD
+  IN_APP
+}
+
+model Notification {
+  id              String   @id @default(uuid())
+  userId          String
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  type            NotificationType
+  title           String
+  message         String
+  data            Json?    // Additional payload
+
+  channels        DeliveryChannel[]
+
+  isRead          Boolean  @default(false)
+  readAt          DateTime?
+
+  deliveryStatus  Json?    // Status per channel
+
+  createdAt       DateTime @default(now())
+}
+
+enum NotificationType {
+  TREND_ALERT
+  DIGEST
+  PERFORMANCE_UPDATE
+  SYSTEM
+  TIP
+}
+
+// ============================================
+// System & Analytics
+// ============================================
+
+model SystemMetric {
+  id          String   @id @default(uuid())
+  name        String
+  value       Float
+  metadata    Json?
+  recordedAt  DateTime @default(now())
+
+  @@index([name, recordedAt])
+}
+
+model PredictionAccuracy {
+  id                String   @id @default(uuid())
+  trendId           String
+
+  predictedPeak     DateTime
+  actualPeak        DateTime?
+  peakAccuracyHours Float?
+
+  predictedVirality Float
+  actualVirality    Float?
+  viralityAccuracy  Float?
+
+  recordedAt        DateTime @default(now())
+}
